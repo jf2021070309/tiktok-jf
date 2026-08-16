@@ -136,14 +136,24 @@ def process_video_pipeline(full_url, chat_id, user_name, custom_title=None):
     public_url = None
     filename = os.path.basename(local_video_path)
     
-    # 1. Intentar subir a tmpfiles.org primero (CDN rápido compatible con servidores de TikTok)
+    # 1. Intentar subir a Catbox (CDN permanente/rápido con cabecera pura Content-Type: video/mp4)
     try:
         with open(local_video_path, "rb") as f:
-            up_res = requests.post("https://tmpfiles.org/api/v1/upload", files={"file": f}, timeout=120).json()
-            if up_res.get("data", {}).get("url"):
-                public_url = up_res["data"]["url"].replace("tmpfiles.org/", "tmpfiles.org/dl/")
+            r = requests.post("https://catbox.moe/user/api.php", data={"reqtype": "fileupload"}, files={"fileToUpload": f}, timeout=120)
+            if r.status_code == 200 and r.text.startswith("http"):
+                public_url = r.text.strip()
     except Exception as e:
-        log_now(f"Error subiendo a tmpfiles: {e}")
+        log_now(f"Error subiendo a Catbox: {e}")
+        
+    # 2. Fallback a tmpfiles.org
+    if not public_url:
+        try:
+            with open(local_video_path, "rb") as f:
+                up_res = requests.post("https://tmpfiles.org/api/v1/upload", files={"file": f}, timeout=120).json()
+                if up_res.get("data", {}).get("url"):
+                    public_url = up_res["data"]["url"].replace("tmpfiles.org/", "tmpfiles.org/dl/")
+        except Exception as e:
+            log_now(f"Error subiendo a tmpfiles: {e}")
         
     # 2. Fallback a Túnel Cloudflare si tmpfiles falla
     if not public_url:
