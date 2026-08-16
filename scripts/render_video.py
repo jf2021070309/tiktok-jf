@@ -260,11 +260,11 @@ def render_video(video_id, song_title, artist_name, external_copy=None, intro_pa
         t = re.sub(r'\(Official.*?\)|\[Official.*?\]|Official Video|Video Oficial|Lyric Video|Letra', '', t, flags=re.IGNORECASE)
         return t.replace('\\', '\\\\').replace(':', '\\:').replace(',', '\\,').replace("'", "").strip()
 
-    c_anime = clean_f(anime_name) if anime_name else "Anime Music"
+    c_anime = clean_f(anime_name) if anime_name else "Anime"
     c_song, c_artist = clean_f(song_title), clean_f(artist_name)
-    display_artist = "Mia Music" if (not c_artist or c_artist.lower() in ("radio xero", "desconocido", "none")) else c_artist
+    display_artist = c_artist if (c_artist and c_artist.lower() not in ("desconocido", "none")) else "Artista"
     
-    COMMENTS = ["¡Súbele el volumen!", "¡Mia Music!", "¡Pura energía!", "¡Esto es un hit!", "¡Me encanta!"]
+    COMMENTS = ["¡Súbele el volumen!", "¡Gran tema!", "¡Pura energía!", "¡Esto es un hit!", "¡Me encanta!"]
     sel = random.sample(COMMENTS, 2)
     sp_str = (f"drawtext={drawtext_f}:text='{clean_f(sel[0])}':fontcolor=white:alpha='if(between(t\\,7\\,12)\\,1\\,0)':fontsize=40:box=1:boxcolor=black@0.5:boxborderw=15:x=60:y=950:enable='between(t\\,7\\,12)',"
               f"drawtext={drawtext_f}:text='{clean_f(sel[1])}':fontcolor=white:alpha='if(between(t\\,25\\,30)\\,1\\,0)':fontsize=40:box=1:boxcolor=black@0.5:boxborderw=15:x=60:y=950:enable='between(t\\,25\\,30)'")

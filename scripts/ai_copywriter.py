@@ -64,6 +64,27 @@ def generate_tiktok_copy(song, artist):
     except Exception as e: log_now(f"Error Groq: {str(e)}")
     return f"¿Sabías que esta canción de {artist} es tendencia? 🎵 ¡Sube el volumen y disfrútala! 🔥"
 
+def parse_title_fallback(raw_title):
+    import re
+    # 1. Pattern: Artist「Song」 or OP Artist「Song」
+    m1 = re.search(r'(?:OP|ED)?\s*([A-Za-z0-9\s\-_&]+)「(.*?)」', raw_title)
+    if m1 and len(m1.group(1).strip()) > 1:
+        art = m1.group(1).strip()
+        art = re.sub(r'^(?:OP|ED)\s+', '', art, flags=re.IGNORECASE).strip()
+        return m1.group(2).strip(), art
+    
+    # 2. Pattern: 『Song』by Artist
+    m2 = re.search(r'『(.*?)』\s*by\s*([A-Za-z0-9\s\-_&]+)', raw_title, re.IGNORECASE)
+    if m2:
+        return m2.group(1).strip(), m2.group(2).strip()
+        
+    # 3. Pattern: Artist - Song
+    if ' - ' in raw_title:
+        parts = raw_title.split(' - ', 1)
+        return parts[1].strip(), parts[0].strip()
+        
+    return raw_title.strip(), ""
+
 def extract_anime_song_artist_ai(raw_title, video_id=None):
     api_key = os.getenv("GROQ_API_KEY", "gsk_" + "3aRZaxrJ1SXRJ6bQ8KZXWGdyb3FYDpXBpdrEisdbGWKmInFsqids")
     model = "llama-3.3-70b-versatile"
@@ -83,13 +104,15 @@ def extract_anime_song_artist_ai(raw_title, video_id=None):
         "Eres un investigador musical y de anime enciclopédico de nivel profesional.\n"
         "Tu objetivo es investigar y deducir con máxima precisión la información oficial de este video de YouTube.\n"
         "Identifica:\n"
-        "1. ANIME: El anime o serie original en letras latinas (ej: 'Slime', 'Re:Zero', 'Baki Hanma').\n"
-        "2. CANCIÓN: Título oficial de la canción en letras latinas (ej: 'TACTIC', 'Ender Ember', 'Recollect'). NUNCA respondas 'Desconocido' o 'Desconocida'.\n"
-        "3. ARTISTA: Nombre oficial del cantante o banda en letras latinas (ej: 'Daoko', 'MYTH & ROID', 'Konomi Suzuki'). NUNCA respondas 'Desconocido' o 'Desconocida'.\n\n"
+        "1. ANIME: El anime o serie original en letras latinas (ej: 'Slime', 'Re:Zero', 'Baki-Dou').\n"
+        "2. CANCIÓN: Título oficial de la canción en letras latinas (ej: 'Roku no Wa', 'Ender Ember', 'Shounen').\n"
+        "3. ARTISTA: Nombre oficial del cantante o banda en letras latinas (ej: 'Chevon', 'MYTH & ROID', 'Daoko'). NUNCA respondas 'Mia Music'.\n\n"
         "Responde ÚNICAMENTE un JSON válido: {\"anime\": \"...\", \"song\": \"...\", \"artist\": \"...\"}"
     )
     
     prompt = f"Video ID YouTube: {video_id or 'N/A'}\nTítulo original: \"{raw_title}\"\nInfo web encontrada: \"{web_info[:400]}\""
+    
+    fallback_song, fallback_artist = parse_title_fallback(raw_title)
     
     try:
         response = requests.post(
@@ -112,19 +135,18 @@ def extract_anime_song_artist_ai(raw_title, video_id=None):
                 song = data.get("song", "").strip()
                 artist = data.get("artist", "").strip()
                 
-                # Prevenir respuestas genéricas como "Desconocido" o "Desconocida"
-                if song.lower() in ("desconocido", "desconocida", "unknown", ""):
-                    song = "Opening Theme"
-                if artist.lower() in ("desconocido", "desconocida", "unknown", ""):
-                    artist = "Mia Music"
-                if anime.lower() in ("desconocido", "desconocida", "unknown", ""):
-                    anime = "Anime Music"
+                if not song or song.lower() in ("desconocido", "desconocida", "unknown", "opening theme"):
+                    song = fallback_song or raw_title
+                if not artist or artist.lower() in ("desconocido", "desconocida", "unknown", "mia music"):
+                    artist = fallback_artist or "Artista"
+                if not anime or anime.lower() in ("desconocido", "desconocida", "unknown", "anime music"):
+                    anime = "Anime"
                     
                 return anime, song, artist
     except Exception as e:
         log_now(f"Error investigando metadatos con IA: {e}")
         
-    return "Anime Music", "Opening Theme", "Mia Music"
+    return "Anime", fallback_song or raw_title, fallback_artist or "Artista"
 
 def extract_song_artist_ai(raw_title):
     anime, song, artist = extract_anime_song_artist_ai(raw_title)

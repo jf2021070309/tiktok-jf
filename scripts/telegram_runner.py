@@ -80,15 +80,15 @@ def process_video_pipeline(full_url, chat_id, user_name, custom_title=None):
             title = r_meta.get("title", title)
         except: pass
     
-    artist = "Mia Music"
+    artist = "Artista"
     song = title
     anime = ""
     try:
         from scripts.ai_copywriter import extract_anime_song_artist_ai
-        ai_anime, ai_s, ai_a = extract_anime_song_artist_ai(title)
+        ai_anime, ai_s, ai_a = extract_anime_song_artist_ai(title, video_id)
         if ai_anime: anime = ai_anime
         if ai_s: song = ai_s
-        if ai_a: artist = ai_a
+        if ai_a and ai_a.lower() not in ("mia music", "desconocido", "unknown"): artist = ai_a
     except Exception as e:
         if " - " in title:
             parts = title.split(" - ", 1)
@@ -108,19 +108,12 @@ def process_video_pipeline(full_url, chat_id, user_name, custom_title=None):
         
     log_now(f"📝 Copy Groq generado: {tiktok_copy[:60]}...")
     
-    # 2. AI Voiceover
-    script_voice = os.path.join(BASE_DIR, "scripts", "ai_voiceover.py")
-    texto_intro = tiktok_copy.split("\n")[0] if tiktok_copy else "Sube el volumen y disfruta"
-    out_intro = f"loc_intro_{int(time.time())}.mp3"
-    r_voice = subprocess.run([sys.executable, script_voice, texto_intro, out_intro], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    out_voice = r_voice.stdout or ""
-    
-    match_v = re.search(r"VOICEOVER_START\s+([\s\S]+?)\s+VOICEOVER_END", out_voice)
-    voiceover_path = match_v.group(1).strip() if match_v else None
+    # 2. AI Voiceover (Desactivado por el momento: la música suena directo desde el inicio)
+    voiceover_path = ""
     
     # 3. Render Video (FFmpeg + logo mia music.png)
     script_render = os.path.join(BASE_DIR, "scripts", "render_video.py")
-    r_render = subprocess.run([sys.executable, script_render, video_id, song, artist, tiktok_copy, voiceover_path or "", ""], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r_render = subprocess.run([sys.executable, script_render, video_id, song, artist, tiktok_copy, voiceover_path, ""], capture_output=True, text=True, encoding="utf-8", errors="replace")
     out_render = r_render.stdout or ""
     
     match_r = re.search(r"FINAL_URL:(.+)", out_render)
