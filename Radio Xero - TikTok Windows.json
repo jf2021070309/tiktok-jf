@@ -1,0 +1,335 @@
+{
+  "name": "Radio Xero - TikTok Windows",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      },
+      "id": "node_schedule_trigger_01",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -180,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const child_process = require('child_process');\nconst fs = require('fs');\n\nconst botToken = '8726608494:AAGxhNZA2efQonN6xbPD1ZjeX_MSoOcyG1Q';\nconst offsetFile = '/tmp/tg_offset.txt';\n\nlet offset = 0;\nif (fs.existsSync(offsetFile)) {\n  try {\n    const content = fs.readFileSync(offsetFile, 'utf-8').trim();\n    if (content) offset = parseInt(content, 10) || 0;\n  } catch(e) {}\n}\n\nlet res = null;\ntry {\n  const url = `https://api.telegram.org/bot${botToken}/getUpdates?offset=${offset}&timeout=2`;\n  const wgetOut = child_process.execSync(`wget -qO- \"${url}\"`, { encoding: 'utf-8', timeout: 5000 });\n  res = JSON.parse(wgetOut);\n} catch(e) {\n  return [];\n}\n\nif (!res || !res.ok || !res.result || res.result.length === 0) {\n  return [];\n}\n\nconst updates = res.result;\nlet maxUpdateId = offset;\nconst outputItems = [];\n\nfor (const upd of updates) {\n  if (upd.update_id >= maxUpdateId) {\n    maxUpdateId = upd.update_id + 1;\n  }\n  outputItems.push({ json: upd });\n}\n\ntry {\n  fs.writeFileSync(offsetFile, maxUpdateId.toString(), 'utf-8');\n} catch(e) {}\n\nreturn outputItems;"
+      },
+      "id": "node_fetch_updates_01",
+      "name": "fetch_updates",
+      "position": [
+        -20,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "jsCode": "const update = $json;\nconst child_process = require('child_process');\nconst botToken = '8726608494:AAGxhNZA2efQonN6xbPD1ZjeX_MSoOcyG1Q';\n\nfunction sendTg(chatId, text) {\n  if (!chatId) return;\n  const payload = JSON.stringify({ chat_id: chatId, text: text, parse_mode: 'Markdown' });\n  const safePayload = payload.replace(/'/g, \"'\\\\''\");\n  try {\n    child_process.execSync(`wget -qO- --header=\"Content-Type: application/json\" --post-data='${safePayload}' \"https://api.telegram.org/bot${botToken}/sendMessage\"`, { timeout: 5000 });\n  } catch(e) {}\n}\n\nconst isCallback = !!update.callback_query;\nconst isMessage = !!update.message;\n\nlet text = '';\nlet chatId = null;\nlet userName = 'Desconocido';\n\nif (isCallback) {\n  text = update.callback_query.data || '';\n  chatId = update.callback_query.message?.chat?.id;\n  userName = update.callback_query.from?.first_name || 'Desconocido';\n} else if (isMessage) {\n  text = (update.message.text || '').trim();\n  chatId = update.message.chat?.id;\n  userName = update.message.from?.first_name || 'Desconocido';\n}\n\nif (!chatId) return [];\n\nif (text === '/start' || text === '/help' || text === 'start') {\n  sendTg(chatId, '🎸 *¡Bienvenido!*\\n\\nEnvíame un link de YouTube para generar tu video de TikTok automáticamente.\\n\\nEjemplo: https://youtu.be/WVJGsY6CSHo');\n  return [];\n}\n\nconst urlMatch = text.match(/(?:https?:\\/\\/)?(?:www\\.)?(?:youtube\\.com\\/watch\\?v=|youtu\\.be\\/|youtube\\.com\\/shorts\\/)([A-Za-z0-9_-]+)/i);\n\nif (!urlMatch) {\n  sendTg(chatId, '❌ Por favor envíame un link válido de YouTube.');\n  return [];\n}\n\nconst fullUrl = urlMatch[0].startsWith('http') ? urlMatch[0] : 'https://' + urlMatch[0];\nsendTg(chatId, '✅ *¡Link recibido!*\\n\\n🎬 Procesando video...\\n⏳ ~5 minutos. Te aviso cuando esté listo. 🚀');\n\nreturn [{\n  json: {\n    'URL de YouTube / Música': fullUrl,\n    '_source': 'telegram',\n    '_chatId': chatId\n  }\n}];"
+      },
+      "id": "b9f3b37d-90f8-4fda-92d8-36f62a9ad871",
+      "name": "tg_process",
+      "position": [
+        160,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "url": "=https://www.youtube.com/oembed?url={{ $json[\"URL de YouTube / M\\u00fasica\"] }}&format=json",
+        "options": {}
+      },
+      "id": "859923a2-966a-4f87-ab73-4a23ae0e32ad",
+      "name": "tg_youtube_meta",
+      "position": [
+        360,
+        80
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1
+    },
+    {
+      "parameters": {
+        "jsCode": "const title = $json.title || \"\";\n\nlet url = '';\ntry { url = $node[\"tg_process\"].json[\"URL de YouTube / M\\u00fasica\"] || ''; } catch(e) {}\n\nlet videoId = null;\nconst patterns = [\n  /youtu\\.be\\/([A-Za-z0-9_-]{11})/,\n  /[?&]v=([A-Za-z0-9_-]{11})/,\n  /\\/embed\\/([A-Za-z0-9_-]{11})/,\n  /\\/shorts\\/([A-Za-z0-9_-]{11})/,\n  /\\/v\\/([A-Za-z0-9_-]{11})/\n];\nfor (const p of patterns) {\n  const m = url.match(p);\n  if (m) { videoId = m[1]; break; }\n}\n\nlet artista = 'Radio Xero';\nlet cancion = title;\n\nconst separators = [/ - /, / \\u2013 /, / \\u2014 /];\nfor (const sep of separators) {\n  if (title.match(sep)) {\n    const parts = title.split(sep);\n    artista = parts[0].trim();\n    cancion = parts.slice(1).join(' ').trim();\n    break;\n  }\n}\n\nlet chatId = null;\ntry { chatId = $node[\"tg_process\"].json._chatId || null; } catch(e) {}\n\nreturn { \n  videoId: videoId,\n  cancion: cancion,\n  artista: artista,\n  _chatId: chatId\n};"
+      },
+      "id": "e7065747-b987-4646-8a86-f72fb3cba1a5",
+      "name": "extract",
+      "position": [
+        560,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "jsCode": "const child_process = require('child_process');\nconst fs = require('fs');\nconst path = require('path');\n\nconst song = $node[\"extract\"].json.cancion;\nconst artist = $node[\"extract\"].json.artista;\n\nconst baseDir = \"C:/Users/Jaimeelias/Documents/Proyectos/tiktok-jf\";\nconst venvPython = path.join(baseDir, \".venv\", \"Scripts\", \"python.exe\");\nconst pythonExe = fs.existsSync(venvPython) ? venvPython : \"python\";\nconst script = path.join(baseDir, \"scripts\", \"ai_copywriter.py\");\n\ntry {\n  const result = child_process.spawnSync(pythonExe, [script, song, artist, \"\"], { encoding: 'utf-8' });\n  const output = result.stdout || \"\";\n  \n  let tiktokCopy = \"\";\n  const match = output.match(/AI_COPY_START\\s+([\\s\\S]+?)\\s+AI_COPY_END/);\n  \n  if (match && match[1]) {\n    tiktokCopy = match[1].trim();\n    return { tiktokCopy: tiktokCopy };\n  } else {\n    return { tiktokCopy: `🎵 ${song} - ${artist} #RadioXero` };\n  }\n} catch (e) {\n  return { tiktokCopy: `🎵 ${song} - ${artist} #RadioXero` };\n}"
+      },
+      "id": "9d06b5ef-52bf-4268-ad38-bbf8a9754590",
+      "name": "generar_copy_ai",
+      "position": [
+        760,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "jsCode": "const child_process = require('child_process');\nconst fs = require('fs');\nconst path = require('path');\n\nconst baseDir = \"C:/Users/Jaimeelias/Documents/Proyectos/tiktok-jf\";\nconst venvPython = path.join(baseDir, \".venv\", \"Scripts\", \"python.exe\");\nconst pythonExe = fs.existsSync(venvPython) ? venvPython : \"python\";\nconst script = path.join(baseDir, \"scripts\", \"ai_voiceover.py\");\n\nlet songRaw = $node[\"extract\"].json.cancion || \"Música\";\nlet artistRaw = $node[\"extract\"].json.artista || \"Radio Xero\";\n\nconst clean = (t) => t.replace(/\\(Official.*?\\) |\\[Official.*?\\] |Official Video|Video Oficial|Lyric Video|Letra/gi, '').replace(/\\(\\s*\\) |\\[\\s*\\]/g, '').replace(/\\s\\s+/g, ' ').trim();\n\nconst song = clean(songRaw);\nconst artist = clean(artistRaw);\nconst fullCopy = $node[\"generar_copy_ai\"].json.tiktokCopy || \"\";\nconst texto = fullCopy.split('\\n')[0] || \"Sube el volumen con Radio Xero\";\nconst outputName = `loc_intro_${Date.now()}.mp3`;\n\ntry {\n  const resIntro = child_process.spawnSync(pythonExe, [script, texto, outputName], { encoding: 'utf-8' });\n  const outIntro = resIntro.stdout || \"\";\n  const matchIntro = outIntro.match(/VOICEOVER_START\\s+([\\s\\S]+?)\\s+VOICEOVER_END/);\n  const voiceoverIntro = matchIntro ? matchIntro[1].trim() : null;\n\n  const textoOutro = fullCopy.split('\\n')[2] || \"Síguenos en Radio Xero\";\n  const outputOutro = `loc_outro_${Date.now()}.mp3`;\n  const resOutro = child_process.spawnSync(pythonExe, [script, textoOutro, outputOutro], { encoding: 'utf-8' });\n  const outOutro = resOutro.stdout || \"\";\n  const matchOutro = outOutro.match(/VOICEOVER_START\\s+([\\s\\S]+?)\\s+VOICEOVER_END/);\n  const voiceoverOutro = matchOutro ? matchOutro[1].trim() : null;\n\n  return { \n    voiceoverPath: voiceoverIntro, \n    voiceoverOutroPath: voiceoverOutro \n  };\n} catch (e) {\n  throw new Error(\"Error Locución Dual: \" + e.message);\n}"
+      },
+      "id": "99ac9170-5c1e-4980-aca0-94b2aa008709",
+      "name": "generar_locucion_ai",
+      "position": [
+        960,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "jsCode": "const child_process = require('child_process');\nconst fs = require('fs');\nconst path = require('path');\n\nconst song = $node[\"extract\"].json.cancion;\nconst artist = $node[\"extract\"].json.artista;\nconst videoId = $node[\"extract\"].json.videoId;\nconst tiktokCopy = $node[\"generar_copy_ai\"].json.tiktokCopy;\nconst voiceover = $node[\"generar_locucion_ai\"].json.voiceoverPath;\nconst voiceoverOutro = $node[\"generar_locucion_ai\"].json.voiceoverOutroPath;\n\nconst baseDir = \"C:/Users/Jaimeelias/Documents/Proyectos/tiktok-jf\";\nconst venvPython = path.join(baseDir, \".venv\", \"Scripts\", \"python.exe\");\nconst pythonExe = fs.existsSync(venvPython) ? venvPython : \"python\";\nconst script = path.join(baseDir, \"scripts\", \"render_video.py\");\n\ntry {\n  const result = child_process.spawnSync(pythonExe, [script, videoId, song, artist, tiktokCopy, voiceover, voiceoverOutro], { encoding: 'utf-8', maxBuffer: 1024 * 1024 * 10 });\n  const outputStr = result.stdout || \"\";\n  const errorStr = result.stderr || \"\";\n  \n  const matchUrl = outputStr.match(/FINAL_URL:(.+)/);\n  if (matchUrl) return { success: true, publicUrl: matchUrl[1].trim(), tiktokCopy: tiktokCopy };\n  throw new Error(\"No se halló FINAL_URL. \\nSTDOUT:\\n\" + outputStr + \"\\nSTDERR:\\n\" + errorStr);\n} catch (e) {\n  throw new Error('FFmpeg Render Error: ' + e.message);\n}"
+      },
+      "id": "10f71dc1-aa90-4802-bcb4-2d8ad6a5c7f8",
+      "name": "render_video_code",
+      "position": [
+        1160,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "jsCode": "const child_process = require('child_process');\nconst fs = require('fs');\nconst path = require('path');\n\nconst video50s = $node[\"render_video_code\"].json.publicUrl;\nconst voiceoverOutro = $node[\"generar_locucion_ai\"].json.voiceoverOutroPath;\n\nconst baseDir = \"C:/Users/Jaimeelias/Documents/Proyectos/tiktok-jf\";\nconst venvPython = path.join(baseDir, \".venv\", \"Scripts\", \"python.exe\");\nconst pythonExe = fs.existsSync(venvPython) ? venvPython : \"python\";\nconst script = path.join(baseDir, \"scripts\", \"add_outro.py\");\nconst outputVideo = video50s.replace('Video_', 'FINAL_XERO_');\n\ntry {\n  const res = child_process.spawnSync(pythonExe, [script, video50s, voiceoverOutro, outputVideo], { encoding: 'utf-8' });\n  if (res.status !== 0) throw new Error(res.stderr);\n  \n  const safeOutputPath = outputVideo.replace(/\\\\/g, '/');\n  \n  let publicUrl = '';\n  try {\n    const upload = child_process.spawnSync('curl', [\n      '-s', '-F', 'file=@' + safeOutputPath, 'https://file.io'\n    ], { encoding: 'utf-8', timeout: 120000 });\n    const parsed = JSON.parse(upload.stdout);\n    if (parsed.success && parsed.link) publicUrl = parsed.link;\n  } catch(e) {}\n  \n  if (!publicUrl) {\n    try {\n      const upload2 = child_process.spawnSync('curl', [\n        '-s', '-F', 'file=@' + safeOutputPath, 'https://tmpfiles.org/api/v1/upload'\n      ], { encoding: 'utf-8', timeout: 120000 });\n      const parsed2 = JSON.parse(upload2.stdout);\n      if (parsed2.data && parsed2.data.url) {\n        publicUrl = parsed2.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');\n      }\n    } catch(e) {}\n  }\n  \n  if (!publicUrl) throw new Error('No se pudo subir el video a ningún servicio.');\n  \n  return { \n    success: true, \n    publicUrl: publicUrl, \n    tiktokCopy: $node[\"render_video_code\"].json.tiktokCopy \n  };\n} catch (e) {\n  throw new Error(\"Error Ensamblaje: \" + e.message);\n}"
+      },
+      "id": "8575500d-137f-412f-bffe-811641118fac",
+      "name": "ensamblaje_final",
+      "position": [
+        1360,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://zernio.com/api/v1/posts",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer sk_23bd43a6fae1502b769860fde0cd7a7883a064c05b34d8e7f0b0c425d119a637"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"publishNow\": true,\n  \"content\": \"{{ JSON.stringify($node[\"ensamblaje_final\"].json[\"tiktokCopy\"]).slice(1, -1) }}\",\n  \"platforms\": [\n    { \"platform\": \"tiktok\", \"accountId\": \"69ed05e1a7c0140d9a01fae7\" }\n  ],\n  \"mediaItems\": [\n    {\n      \"url\": \"{{ $node[\"ensamblaje_final\"].json[\"publicUrl\"] }}\",\n      \"type\": \"video\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "c6b8619c-b6bc-41c9-bb87-69a8998ec18f",
+      "name": "zernio_http",
+      "position": [
+        1560,
+        80
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1
+    },
+    {
+      "parameters": {
+        "jsCode": "if ($node[\"extract\"].json && $node[\"extract\"].json._chatId) {\n  return [$input.item];\n}\nreturn [];"
+      },
+      "id": "node_check_tg",
+      "name": "check_tg_response",
+      "position": [
+        1760,
+        80
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"extract\"].json._chatId }}",
+        "text": "=✅ ¡Video listo! 🎶\n\n🎵 {{ $node[\"extract\"].json.cancion }} - {{ $node[\"extract\"].json.artista }}\n\n📝 Copy: {{ $node[\"render_video_code\"].json.tiktokCopy }}\n\n🚀 Publicado en TikTok vía Radio Xero",
+        "additionalFields": {}
+      },
+      "id": "b8180d47-81d0-4bb8-8e39-59b25486b807",
+      "name": "tg_responder",
+      "position": [
+        1960,
+        80
+      ],
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "webhookId": "7286d1a8-48ee-48cb-bc36-3f0056b48d39",
+      "credentials": {
+        "telegramApi": {
+          "id": "j2QDDeLVUABXKTOS",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "fetch_updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "fetch_updates": {
+      "main": [
+        [
+          {
+            "node": "tg_process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "tg_process": {
+      "main": [
+        [
+          {
+            "node": "tg_youtube_meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "tg_youtube_meta": {
+      "main": [
+        [
+          {
+            "node": "extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "extract": {
+      "main": [
+        [
+          {
+            "node": "generar_copy_ai",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "generar_copy_ai": {
+      "main": [
+        [
+          {
+            "node": "generar_locucion_ai",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "generar_locucion_ai": {
+      "main": [
+        [
+          {
+            "node": "render_video_code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "render_video_code": {
+      "main": [
+        [
+          {
+            "node": "ensamblaje_final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ensamblaje_final": {
+      "main": [
+        [
+          {
+            "node": "zernio_http",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "zernio_http": {
+      "main": [
+        [
+          {
+            "node": "check_tg_response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check_tg_response": {
+      "main": [
+        [
+          {
+            "node": "tg_responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  },
+  "versionId": "dee07087-7b7f-41ca-ae2a-de459fde2db5",
+  "meta": {
+    "instanceId": "77260fa5cda8e28d486dcc6e8f776e6a2783d7800185f82f7df907781b8faf53"
+  },
+  "id": "X7ME4t15U0DPxDJX",
+  "tags": []
+}
